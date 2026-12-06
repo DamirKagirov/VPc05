@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
-from db import Database
+from db import DatabaseManager
 
 # Настройка логирования: модуль db пишет события через стандартный logging.
 # Замените INFO на DEBUG, чтобы увидеть все SQL-запросы и время выполнения.
@@ -75,7 +75,7 @@ def main() -> None:
 
     # Контекстный менеджер сам вызывает connect() при входе и close() при
     # выходе, поэтому отдельный вызов подключения не нужен.
-    with Database(DB_PATH) as db:
+    with DatabaseManager(DB_PATH) as db:
         print(f"  Подключение открыто: {db.is_connected}")
 
         # --------------------------------------------------------------

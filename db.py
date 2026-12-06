@@ -1,6 +1,6 @@
 """Модуль для работы с базой данных SQLite3.
 
-Содержит класс :class:`Database` — удобную обёртку над стандартным модулем
+Содержит класс :class:`DatabaseManager` — удобную обёртку над стандартным модулем
 ``sqlite3``. Класс умеет подключаться к базе и отключаться от неё, выполнять
 произвольный SQL, а также предоставляет готовые методы для типовых операций:
 чтения, вставки, обновления, удаления, проверки существования записей и
@@ -9,7 +9,7 @@
 Особенности:
 
 * поддержка контекстных менеджеров — как для самого подключения
-  (``with Database(...) as db:``), так и для транзакций
+  (``with DatabaseManager(...) as db:``), так и для транзакций
   (``with db.transaction():``), включая вложенные транзакции через SAVEPOINT;
 * защита от SQL-инъекций в именах таблиц и колонок — все идентификаторы
   экранируются, а значения всегда передаются через параметры-заглушки ``?``;
@@ -43,9 +43,9 @@
 
 Пример использования::
 
-    from db import Database
+    from db import DatabaseManager
 
-    with Database() as db:
+    with DatabaseManager() as db:
         db.create_table(
             "users",
             {"id": "INTEGER PRIMARY KEY AUTOINCREMENT", "name": "TEXT NOT NULL"},
@@ -74,7 +74,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-__all__ = ["Database", "DEFAULT_DB_PATH", "logger"]
+__all__ = ["DatabaseManager", "DEFAULT_DB_PATH", "logger"]
 
 # Логгер модуля. Вывод появится только после настройки logging в приложении;
 # NullHandler защищает от предупреждения «No handlers could be found».
@@ -136,7 +136,7 @@ def _logged(method: Callable[..., Any]) -> Callable[..., Any]:
     """
 
     @functools.wraps(method)
-    def wrapper(self: "Database", *args: Any, **kwargs: Any) -> Any:
+    def wrapper(self: "DatabaseManager", *args: Any, **kwargs: Any) -> Any:
         name = f"{type(self).__name__}.{method.__name__}"
         debug_enabled = logger.isEnabledFor(logging.DEBUG)
 
@@ -173,14 +173,14 @@ def _logged(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-class Database:
+class DatabaseManager:
     """Обёртка над подключением к базе данных SQLite3.
 
     Класс хранит одно активное подключение и предоставляет набор методов для
     работы с ним. Подключение можно открыть явно (:meth:`connect`) либо
     автоматически через контекстный менеджер::
 
-        with Database("database/VPc05.sqlite") as db:
+        with DatabaseManager("database/VPc05.sqlite") as db:
             db.insert("users", {"name": "Иван"})
 
     Параметры:
@@ -227,7 +227,7 @@ class Database:
         self._tx_depth = 0
 
         logger.info(
-            "Создан Database: файл=%s, журнал=%s, таймаут=%.1f c, "
+            "Создан DatabaseManager: файл=%s, журнал=%s, таймаут=%.1f c, "
             "внешние ключи=%s",
             self.path,
             self.journal_mode,
@@ -244,9 +244,9 @@ class Database:
         state = "подключено" if self._conn is not None else "не подключено"
         return f"<{type(self).__name__} path={self.path!s} ({state})>"
 
-    def __enter__(self) -> "Database":
+    def __enter__(self) -> "DatabaseManager":
         """Открыть подключение при входе в блок ``with`` и вернуть себя."""
-        logger.debug("Вход в контекст Database (%s)", self.path)
+        logger.debug("Вход в контекст DatabaseManager (%s)", self.path)
         self.connect()
         return self
 
@@ -257,7 +257,7 @@ class Database:
         откатывается. Исключение не подавляется.
         """
         logger.debug(
-            "Выход из контекста Database (%s), исключение=%s",
+            "Выход из контекста DatabaseManager (%s), исключение=%s",
             self.path,
             exc_type.__name__ if exc_type is not None else "нет",
         )
@@ -327,7 +327,7 @@ class Database:
             logger.error("Попытка выбрать данные с пустым списком колонок")
             raise ValueError("Список колонок не может быть пустым.")
 
-        return ", ".join(Database._quote_identifier(item) for item in items)
+        return ", ".join(DatabaseManager._quote_identifier(item) for item in items)
 
     def _quote_order_by(self, order_by: str) -> str:
         """Проверить и экранировать выражение сортировки ``ORDER BY``.
@@ -443,7 +443,7 @@ class Database:
             logger.error("Операция без активного подключения к базе: %s", self.path)
             raise RuntimeError(
                 "Нет активного подключения к базе. "
-                "Вызовите connect() или используйте `with Database(...) as db:`."
+                "Вызовите connect() или используйте `with DatabaseManager(...) as db:`."
             )
         return self._conn
 

@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from db import Database
+from db import DatabaseManager
 
 # Логирование операций с базой (SQL виден на уровне DEBUG).
 logging.basicConfig(
@@ -249,7 +249,7 @@ def main() -> int:
         for problem in problems[:10]:
             print(f"  - {problem}")
 
-    with Database(db_path) as db:
+    with DatabaseManager(db_path) as db:
         db.create_table(args.table, TABLE_COLUMNS)
         db.create_index(f"idx_{args.table}_rating", args.table, ["rating"])
         db.create_index(f"idx_{args.table}_year", args.table, ["year"])
