@@ -1,11 +1,11 @@
-"""Поиск фильмов по жанру в базе IMDb Top 250.
+"""Поиск фильмов по жанру и удаление устаревших фильмов (IMDb Top 250).
 
 Примеры запуска::
 
-    .\\.venv\\Scripts\\python.exe main.py Drama
-    .\\.venv\\Scripts\\python.exe main.py "Sci-Fi"
+    .\\.venv\\Scripts\\python.exe main.py search_genre Drama
+    .\\.venv\\Scripts\\python.exe main.py search_genre "Sci-Fi"
+    .\\.venv\\Scripts\\python.exe main.py delete_before 2010
 
-Если жанр не указан аргументом, скрипт спросит его интерактивно.
 База должна быть предварительно заполнена: ``python import_imdb_250.py``.
 """
 
@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,33 @@ TABLE_NAME = "imdb_top_250"
 GENRE_CONDITION = (
     "instr(' | ' || lower(genre) || ' | ', ' | ' || lower(?) || ' | ') > 0"
 )
+
+
+@contextmanager
+def _open_database() -> Iterator[DatabaseManager]:
+    """Открыть базу с фильмами и проверить, что таблица существует.
+
+    Возвращает:
+        Iterator[DatabaseManager]: менеджер базы внутри блока ``with``.
+
+    Исключения:
+        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
+            фильмами (то есть не выполнен импорт CSV).
+    """
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+        yield db
 
 
 def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
@@ -57,20 +86,7 @@ def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
     if not genre:
         raise ValueError("Жанр не может быть пустым.")
 
-    if not DB_PATH.is_file():
-        raise RuntimeError(
-            f"База данных не найдена: {DB_PATH}. "
-            "Сначала выполните импорт: python import_imdb_250.py"
-        )
-
-    db = DatabaseManager(DB_PATH)
-    with db:
-        if not db.table_exists(TABLE_NAME):
-            raise RuntimeError(
-                f"Таблица {TABLE_NAME!r} не найдена. "
-                "Сначала выполните импорт: python import_imdb_250.py"
-            )
-
+    with _open_database() as db:
         rows = db.select(
             TABLE_NAME,
             [
@@ -88,6 +104,34 @@ def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
         )
 
     return DatabaseManager.rows_to_dicts(rows)
+
+
+def delete_all_movies_older_than_year(year: int) -> int:
+    """Удалить все фильмы, выпущенные раньше указанного года.
+
+    Фильмы с неизвестным годом (``NULL``) не удаляются, так как их возраст
+    невозможно определить.
+
+    Параметры:
+        year (int): граничный год; удаляются фильмы с годом **меньше** него.
+            Например, при значении ``2010`` останутся фильмы 2010 года и
+            новее.
+
+    Возвращает:
+        int: количество удалённых записей.
+
+    Исключения:
+        ValueError: если год не положительный.
+        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
+            фильмами (то есть не выполнен импорт CSV).
+    """
+    if year <= 0:
+        raise ValueError("Год должен быть положительным числом.")
+
+    with _open_database() as db:
+        deleted = db.delete(TABLE_NAME, where="year < ?", params=(year,))
+
+    return deleted
 
 
 def format_imdb_link(url: str | None, *, enabled: bool) -> str:
@@ -158,37 +202,67 @@ def print_movies(genre: str, movies: list[dict[str, Any]]) -> None:
         print("\nСсылки на IMDb открываются кликом (в некоторых терминалах — Ctrl+клик).")
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Создать парсер командной строки с подкомандами.
+
+    Возвращает:
+        argparse.ArgumentParser: парсер команд ``search_genre`` и
+        ``delete_before``.
+    """
+    parser = argparse.ArgumentParser(
+        description="Работа с базой фильмов IMDb Top 250."
+    )
+    subparsers = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="КОМАНДА",
+        help="что выполнить",
+    )
+
+    search_parser = subparsers.add_parser(
+        "search_genre",
+        help="найти фильмы по жанру",
+        description="Найти фильмы по жанру и показать ссылки на IMDb.",
+    )
+    search_parser.add_argument(
+        "genre",
+        help='жанр, например "Drama", "action" или "horror"',
+    )
+
+    delete_parser = subparsers.add_parser(
+        "delete_before",
+        help="удалить фильмы старше указанного года",
+        description="Удалить все фильмы, выпущенные раньше указанного года.",
+    )
+    delete_parser.add_argument(
+        "year",
+        type=int,
+        help="граничный год: удаляются фильмы с годом меньше указанного",
+    )
+
+    return parser
+
+
 def main() -> int:
-    """Точка входа: получить жанр и вывести найденные фильмы.
+    """Точка входа: выполнить выбранную подкоманду.
 
     Возвращает:
         int: код завершения (0 — успех, 1 — ошибка ввода или отсутствие базы).
     """
-    parser = argparse.ArgumentParser(
-        description="Поиск фильмов IMDb Top 250 по жанру."
-    )
-    parser.add_argument(
-        "genre",
-        nargs="?",
-        help='жанр, например "Drama" или "Sci-Fi"',
-    )
+    parser = build_parser()
     args = parser.parse_args()
 
-    genre = args.genre
-    if not genre:
-        try:
-            genre = input("Введите жанр (например, Drama): ")
-        except EOFError:
-            print("Жанр не указан.")
-            return 1
-
     try:
-        movies = search_movie_by_genre(genre)
+        if args.command == "search_genre":
+            movies = search_movie_by_genre(args.genre)
+            print_movies(args.genre.strip(), movies)
+        elif args.command == "delete_before":
+            deleted = delete_all_movies_older_than_year(args.year)
+            print(f"Удалено фильмов старше {args.year} года: {deleted}")
     except (ValueError, RuntimeError) as error:
         print(f"Ошибка: {error}")
         return 1
 
-    print_movies(genre.strip(), movies)
     return 0
 
 
