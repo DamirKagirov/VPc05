@@ -15,8 +15,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -35,33 +33,6 @@ TABLE_NAME = "imdb_top_250"
 GENRE_CONDITION = (
     "instr(' | ' || lower(genre) || ' | ', ' | ' || lower(?) || ' | ') > 0"
 )
-
-
-@contextmanager
-def _open_database() -> Iterator[DatabaseManager]:
-    """Открыть базу с фильмами и проверить, что таблица существует.
-
-    Возвращает:
-        Iterator[DatabaseManager]: менеджер базы внутри блока ``with``.
-
-    Исключения:
-        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
-            фильмами (то есть не выполнен импорт CSV).
-    """
-    if not DB_PATH.is_file():
-        raise RuntimeError(
-            f"База данных не найдена: {DB_PATH}. "
-            "Сначала выполните импорт: python import_imdb_250.py"
-        )
-
-    db = DatabaseManager(DB_PATH)
-    with db:
-        if not db.table_exists(TABLE_NAME):
-            raise RuntimeError(
-                f"Таблица {TABLE_NAME!r} не найдена. "
-                "Сначала выполните импорт: python import_imdb_250.py"
-            )
-        yield db
 
 
 def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
@@ -87,7 +58,20 @@ def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
     if not genre:
         raise ValueError("Жанр не может быть пустым.")
 
-    with _open_database() as db:
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+
         rows = db.select(
             TABLE_NAME,
             [
@@ -129,7 +113,20 @@ def delete_all_movies_older_than_year(year: int) -> int:
     if year <= 0:
         raise ValueError("Год должен быть положительным числом.")
 
-    with _open_database() as db:
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+
         deleted = db.delete(TABLE_NAME, where="year < ?", params=(year,))
 
     return deleted
@@ -246,7 +243,20 @@ def add_record() -> int:
     """
     print("Добавление фильма. Необязательные поля можно пропустить (Enter).")
 
-    with _open_database() as db:
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+
         max_rank = int(
             db.fetch_value(f"SELECT COALESCE(MAX(rank), 0) FROM {TABLE_NAME}")
         )
