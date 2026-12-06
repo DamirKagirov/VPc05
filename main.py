@@ -5,6 +5,7 @@
     .\\.venv\\Scripts\\python.exe main.py search_genre Drama
     .\\.venv\\Scripts\\python.exe main.py search_genre "Sci-Fi"
     .\\.venv\\Scripts\\python.exe main.py delete_before 2010
+    .\\.venv\\Scripts\\python.exe main.py add
 
 База должна быть предварительно заполнена: ``python import_imdb_250.py``.
 """
@@ -134,6 +135,175 @@ def delete_all_movies_older_than_year(year: int) -> int:
     return deleted
 
 
+def _ask_text(prompt: str, default: str | None = None) -> str:
+    """Запросить у пользователя строку через ``input``.
+
+    Параметры:
+        prompt (str): текст приглашения.
+        default (str | None): значение по умолчанию, которое подсказывается
+            в квадратных скобках и используется при пустом вводе.
+
+    Возвращает:
+        str: введённая строка (без пробелов по краям) или значение по
+        умолчанию.
+    """
+    hint = f" [{default}]" if default not in (None, "") else ""
+    value = input(f"{prompt}{hint}: ").strip()
+    return value or (default or "")
+
+
+def _ask_int(
+    prompt: str,
+    *,
+    default: int | None = None,
+    required: bool = False,
+    minimum: int | None = None,
+) -> int | None:
+    """Запросить целое число, повторяя вопрос при ошибке ввода.
+
+    Параметры:
+        prompt (str): текст приглашения.
+        default (int | None): значение по умолчанию.
+        required (bool): запрещать пустой ввод.
+        minimum (int | None): минимально допустимое значение.
+
+    Возвращает:
+        int | None: введённое число или ``None`` для необязательного поля.
+    """
+    while True:
+        text = _ask_text(prompt, str(default) if default is not None else None)
+
+        if not text:
+            if required:
+                print("  Поле обязательно для заполнения.")
+                continue
+            return None
+
+        try:
+            value = int(text)
+        except ValueError:
+            print("  Нужно целое число, например 2010.")
+            continue
+
+        if minimum is not None and value < minimum:
+            print(f"  Значение должно быть не меньше {minimum}.")
+            continue
+
+        return value
+
+
+def _ask_float(
+    prompt: str,
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float | None:
+    """Запросить дробное число (точка или запятая), повторяя вопрос при ошибке.
+
+    Параметры:
+        prompt (str): текст приглашения.
+        minimum (float | None): минимально допустимое значение.
+        maximum (float | None): максимально допустимое значение.
+
+    Возвращает:
+        float | None: введённое число или ``None`` для необязательного поля.
+    """
+    while True:
+        text = _ask_text(prompt)
+        if not text:
+            return None
+
+        try:
+            value = float(text.replace(",", "."))
+        except ValueError:
+            print("  Нужно число, например 8.5 или 8,5.")
+            continue
+
+        if minimum is not None and value < minimum:
+            print(f"  Значение должно быть не меньше {minimum}.")
+            continue
+        if maximum is not None and value > maximum:
+            print(f"  Значение должно быть не больше {maximum}.")
+            continue
+
+        return value
+
+
+def add_record() -> int:
+    """Добавить фильм в базу через интерактивный опрос (``input``).
+
+    Пользователю последовательно предлагается ввести номер в рейтинге,
+    название, год, жанры, длительность, страну, режиссёра, рейтинг IMDb,
+    число оценок и ссылку. Необязательные поля можно пропустить, нажав
+    Enter. Номер по умолчанию — следующий за максимальным в базе.
+
+    Возвращает:
+        int: номер добавленного фильма в рейтинге (``rank``).
+
+    Исключения:
+        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
+            фильмами (то есть не выполнен импорт CSV).
+    """
+    print("Добавление фильма. Необязательные поля можно пропустить (Enter).")
+
+    with _open_database() as db:
+        max_rank = int(
+            db.fetch_value(f"SELECT COALESCE(MAX(rank), 0) FROM {TABLE_NAME}")
+        )
+
+        while True:
+            rank = _ask_int(
+                "Номер в рейтинге",
+                default=max_rank + 1,
+                required=True,
+                minimum=1,
+            )
+            assert rank is not None  # required=True гарантирует значение
+
+            if db.exists(TABLE_NAME, where={"rank": rank}):
+                print(f"  Номер {rank} уже занят, укажите другой.")
+                continue
+            break
+
+        while True:
+            title = _ask_text("Название фильма")
+            if title:
+                break
+            print("  Название обязательно для заполнения.")
+
+        year = _ask_int("Год выпуска", minimum=1)
+        genre = _ask_text("Жанры через ' | ' (например, Drama | Crime)")
+        duration_minutes = _ask_int("Длительность в минутах", minimum=1)
+        origin = _ask_text("Страна производства")
+        director = _ask_text("Режиссёр")
+        rating = _ask_float("Рейтинг IMDb", minimum=0, maximum=10)
+        rating_count = _ask_int("Число оценок", minimum=0)
+        imdb_url = _ask_text("Ссылка на IMDb")
+
+        duration = None
+        if duration_minutes is not None:
+            hours, minutes = divmod(duration_minutes, 60)
+            duration = f"{hours}h {minutes}min" if hours else f"{minutes}min"
+
+        record = {
+            "rank": rank,
+            "title": title,
+            "year": year,
+            "genre": genre or None,
+            "duration": duration,
+            "duration_minutes": duration_minutes,
+            "origin": origin or None,
+            "director": director or None,
+            "rating": rating,
+            "rating_count": rating_count,
+            "imdb_url": imdb_url or None,
+        }
+
+        db.insert(TABLE_NAME, record)
+
+    return rank
+
+
 def format_imdb_link(url: str | None, *, enabled: bool) -> str:
     """Подготовить ссылку на страницу фильма для вывода в терминал.
 
@@ -240,6 +410,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="граничный год: удаляются фильмы с годом меньше указанного",
     )
 
+    subparsers.add_parser(
+        "add",
+        help="добавить фильм в базу",
+        description="Интерактивно добавить новый фильм в базу.",
+    )
+
     return parser
 
 
@@ -259,9 +435,15 @@ def main() -> int:
         elif args.command == "delete_before":
             deleted = delete_all_movies_older_than_year(args.year)
             print(f"Удалено фильмов старше {args.year} года: {deleted}")
+        elif args.command == "add":
+            rank = add_record()
+            print(f"Фильм добавлен в базу, номер в рейтинге: {rank}")
     except (ValueError, RuntimeError) as error:
         print(f"Ошибка: {error}")
         return 1
+    except KeyboardInterrupt:
+        print("\nВвод отменён.")
+        return 130
 
     return 0
 
