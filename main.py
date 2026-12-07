@@ -1,9 +1,14 @@
-"""Поиск фильмов по жанру и удаление устаревших фильмов (IMDb Top 250).
+"""Меню и командная строка для работы с базой IMDb Top 250.
 
-Примеры запуска::
+Без аргументов открывается интерактивное меню::
+
+    .\\.venv\\Scripts\\python.exe main.py
+
+Команды можно вызывать и напрямую::
 
     .\\.venv\\Scripts\\python.exe main.py search_genre Drama
-    .\\.venv\\Scripts\\python.exe main.py search_genre "Sci-Fi"
+    .\\.venv\\Scripts\\python.exe main.py search_title god
+    .\\.venv\\Scripts\\python.exe main.py top_after 2010
     .\\.venv\\Scripts\\python.exe main.py delete_before 2010
     .\\.venv\\Scripts\\python.exe main.py add
 
@@ -33,6 +38,17 @@ TABLE_NAME = "imdb_top_250"
 GENRE_CONDITION = (
     "instr(' | ' || lower(genre) || ' | ', ' | ' || lower(?) || ' | ') > 0"
 )
+
+# Колонки, которые выводятся и возвращаются результатами поиска.
+MOVIE_COLUMNS = [
+    "rank",
+    "title",
+    "year",
+    "genre",
+    "duration_minutes",
+    "rating",
+    "imdb_url",
+]
 
 
 def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
@@ -74,15 +90,7 @@ def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
 
         rows = db.select(
             TABLE_NAME,
-            [
-                "rank",
-                "title",
-                "year",
-                "genre",
-                "duration_minutes",
-                "rating",
-                "imdb_url",
-            ],
+            MOVIE_COLUMNS,
             where=GENRE_CONDITION,
             params=(genre,),
             order_by="rating DESC, rank",
@@ -91,8 +99,113 @@ def search_movie_by_genre(genre: str) -> list[dict[str, Any]]:
     return DatabaseManager.rows_to_dicts(rows)
 
 
+def search_movie_by_title(keyword: str) -> list[dict[str, Any]]:
+    """Найти фильмы, в названии которых встречается слово или фраза.
+
+    Поиск не зависит от регистра и ищет подстроку: слово ``"god"`` найдёт
+    «The Godfather». Символы ``%`` и ``_`` воспринимаются как обычный текст.
+
+    Параметры:
+        keyword (str): слово или фраза из названия фильма. Лишние пробелы
+            удаляются.
+
+    Возвращает:
+        list[dict[str, Any]]: найденные фильмы с полями :data:`MOVIE_COLUMNS`,
+        отсортированные по рейтингу IMDb (от высокого к низкому). Если ничего
+        не найдено, возвращается пустой список.
+
+    Исключения:
+        ValueError: если слово не указано или состоит только из пробелов.
+        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
+            фильмами (то есть не выполнен импорт CSV).
+    """
+    keyword = " ".join(keyword.split())
+    if not keyword:
+        raise ValueError("Слово для поиска не может быть пустым.")
+
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+
+        rows = db.select(
+            TABLE_NAME,
+            MOVIE_COLUMNS,
+            where="instr(lower(title), lower(?)) > 0",
+            params=(keyword,),
+            order_by="rating DESC, rank",
+        )
+
+    return DatabaseManager.rows_to_dicts(rows)
+
+
+def top_movies_after_year(year: int, limit: int = 10) -> list[dict[str, Any]]:
+    """Вернуть лучшие фильмы, выпущенные после указанного года.
+
+    Фильмы с годом строго больше ``year`` сортируются по рейтингу IMDb (по
+    убыванию), при равном рейтинге — по номеру в рейтинге. Фильмы с
+    неизвестным годом (``NULL``) не участвуют.
+
+    Параметры:
+        year (int): граничный год; включаются фильмы с годом **больше** него.
+            Например, при значении ``2010`` в выборку попадут фильмы 2011
+            года и новее.
+        limit (int): сколько фильмов вернуть (по умолчанию 10).
+
+    Возвращает:
+        list[dict[str, Any]]: не более ``limit`` фильмов с полями
+        :data:`MOVIE_COLUMNS`, отсортированных по рейтингу.
+
+    Исключения:
+        ValueError: если год или количество фильмов не положительные.
+        RuntimeError: если файл базы отсутствует или в ней нет таблицы с
+            фильмами (то есть не выполнен импорт CSV).
+    """
+    if year <= 0:
+        raise ValueError("Год должен быть положительным числом.")
+    if limit <= 0:
+        raise ValueError("Количество фильмов должно быть положительным.")
+
+    if not DB_PATH.is_file():
+        raise RuntimeError(
+            f"База данных не найдена: {DB_PATH}. "
+            "Сначала выполните импорт: python import_imdb_250.py"
+        )
+
+    db = DatabaseManager(DB_PATH)
+    with db:
+        if not db.table_exists(TABLE_NAME):
+            raise RuntimeError(
+                f"Таблица {TABLE_NAME!r} не найдена. "
+                "Сначала выполните импорт: python import_imdb_250.py"
+            )
+
+        rows = db.select(
+            TABLE_NAME,
+            MOVIE_COLUMNS,
+            where="year > ?",
+            params=(year,),
+            order_by="rating DESC, rank",
+            limit=limit,
+        )
+
+    return DatabaseManager.rows_to_dicts(rows)
+
+
 def delete_all_movies_older_than_year(year: int) -> int:
     """Удалить все фильмы, выпущенные раньше указанного года.
+
+    После непустого удаления автоматически выполняется ``VACUUM``: файл базы
+    пересобирается, а освободившееся место возвращается операционной системе.
 
     Фильмы с неизвестным годом (``NULL``) не удаляются, так как их возраст
     невозможно определить.
@@ -128,6 +241,11 @@ def delete_all_movies_older_than_year(year: int) -> int:
             )
 
         deleted = db.delete(TABLE_NAME, where="year < ?", params=(year,))
+
+        if deleted:
+            # Удаление уже зафиксировано, поэтому VACUUM можно запускать:
+            # он пересоберёт файл и вернёт освободившееся место на диске.
+            db.vacuum()
 
     return deleted
 
@@ -336,15 +454,16 @@ def format_imdb_link(url: str | None, *, enabled: bool) -> str:
     return f"\x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\"
 
 
-def print_movies(genre: str, movies: list[dict[str, Any]]) -> None:
+def print_movies(caption: str, movies: list[dict[str, Any]]) -> None:
     """Напечатать результаты поиска в виде таблицы с ссылками на IMDb.
 
     Параметры:
-        genre (str): жанр, по которому выполнялся поиск.
+        caption (str): описание поиска, например ``"в жанре 'Drama'"`` или
+            ``"со словом 'god' в названии"``.
         movies (list[dict[str, Any]]): найденные фильмы.
     """
     if not movies:
-        print(f"Фильмы в жанре {genre!r} не найдены.")
+        print(f"Фильмы {caption} не найдены.")
         return
 
     # Ссылки делаем кликабельными только при интерактивном выводе, чтобы не
@@ -355,7 +474,7 @@ def print_movies(genre: str, movies: list[dict[str, Any]]) -> None:
         or sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     )
 
-    print(f"Найдено фильмов в жанре {genre!r}: {len(movies)}\n")
+    print(f"Найдено фильмов {caption}: {len(movies)}\n")
     print(
         f"{'#':>3}  {'Фильм':<45} {'Год':>4}  {'Мин':>3}  "
         f"{'Рейтинг':<7}  Ссылка"
@@ -382,21 +501,98 @@ def print_movies(genre: str, movies: list[dict[str, Any]]) -> None:
         print("\nСсылки на IMDb открываются кликом (в некоторых терминалах — Ctrl+клик).")
 
 
+MENU_TEXT = """1. Поиск по жанру
+2. Удаление старых фильмов
+3. Добавление фильма
+4. Поиск фильма по слову в названии
+5. Топ-10 фильмов после указанного года по рейтингу
+0. Выход"""
+
+
+def run_menu() -> int:
+    """Показать интерактивное меню и выполнять выбранные действия.
+
+    Меню повторяется после каждой операции, пока пользователь не выберет
+    пункт «0. Выход». Аргументы для действий запрашиваются через ``input``.
+
+    Возвращает:
+        int: код завершения (0 — обычный выход).
+    """
+    while True:
+        print("\n" + "=" * 32)
+        print(" IMDb Top 250")
+        print("=" * 32)
+        print(MENU_TEXT)
+
+        try:
+            choice = input("\nВыберите пункт меню: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nВыход.")
+            return 0
+
+        if not choice:
+            continue
+        if choice == "0":
+            print("Выход.")
+            return 0
+
+        try:
+            if choice == "1":
+                genre = input("Введите жанр: ").strip()
+                movies = search_movie_by_genre(genre)
+                print_movies(f"в жанре {genre!r}", movies)
+            elif choice == "2":
+                year = _ask_int(
+                    "Удалить фильмы старше года",
+                    required=True,
+                    minimum=1,
+                )
+                assert year is not None  # required=True гарантирует значение
+                deleted = delete_all_movies_older_than_year(year)
+                print(f"Удалено фильмов старше {year} года: {deleted}")
+            elif choice == "3":
+                rank = add_record()
+                print(f"Фильм добавлен в базу, номер в рейтинге: {rank}")
+            elif choice == "4":
+                keyword = input("Введите слово из названия: ").strip()
+                movies = search_movie_by_title(keyword)
+                print_movies(f"со словом {keyword!r} в названии", movies)
+            elif choice == "5":
+                year = _ask_int(
+                    "Показать топ-10 после года",
+                    required=True,
+                    minimum=1,
+                )
+                assert year is not None  # required=True гарантирует значение
+                movies = top_movies_after_year(year)
+                print_movies(f"в топ-10 после {year} года", movies)
+            else:
+                print("Нет такого пункта. Введите число от 0 до 5.")
+        except (ValueError, RuntimeError) as error:
+            print(f"Ошибка: {error}")
+        except EOFError:
+            print("\nВходные данные закончились.")
+            return 0
+        except KeyboardInterrupt:
+            print("\nДействие отменено.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Создать парсер командной строки с подкомандами.
 
     Возвращает:
-        argparse.ArgumentParser: парсер команд ``search_genre`` и
-        ``delete_before``.
+        argparse.ArgumentParser: парсер команд ``search_genre``,
+        ``search_title``, ``top_after``, ``delete_before`` и ``add``.
     """
     parser = argparse.ArgumentParser(
-        description="Работа с базой фильмов IMDb Top 250."
+        description="Работа с базой фильмов IMDb Top 250. "
+        "Без команды открывается интерактивное меню."
     )
     subparsers = parser.add_subparsers(
         dest="command",
-        required=True,
+        required=False,
         metavar="КОМАНДА",
-        help="что выполнить",
+        help="что выполнить (без команды открывается меню)",
     )
 
     search_parser = subparsers.add_parser(
@@ -407,6 +603,28 @@ def build_parser() -> argparse.ArgumentParser:
     search_parser.add_argument(
         "genre",
         help='жанр, например "Drama", "action" или "horror"',
+    )
+
+    title_parser = subparsers.add_parser(
+        "search_title",
+        help="найти фильмы по слову в названии",
+        description="Найти фильмы, в названии которых есть указанное слово.",
+    )
+    title_parser.add_argument(
+        "keyword",
+        help='слово или фраза из названия, например "god"',
+    )
+
+    top_parser = subparsers.add_parser(
+        "top_after",
+        help="топ-10 фильмов после указанного года по рейтингу",
+        description="Показать 10 фильмов, выпущенных после указанного года, "
+        "с самым высоким рейтингом IMDb.",
+    )
+    top_parser.add_argument(
+        "year",
+        type=int,
+        help="граничный год: включаются фильмы с годом больше указанного",
     )
 
     delete_parser = subparsers.add_parser(
@@ -438,10 +656,19 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.command is None:
+        return run_menu()
+
     try:
         if args.command == "search_genre":
             movies = search_movie_by_genre(args.genre)
-            print_movies(args.genre.strip(), movies)
+            print_movies(f"в жанре {args.genre.strip()!r}", movies)
+        elif args.command == "search_title":
+            movies = search_movie_by_title(args.keyword)
+            print_movies(f"со словом {args.keyword.strip()!r} в названии", movies)
+        elif args.command == "top_after":
+            movies = top_movies_after_year(args.year)
+            print_movies(f"в топ-10 после {args.year} года", movies)
         elif args.command == "delete_before":
             deleted = delete_all_movies_older_than_year(args.year)
             print(f"Удалено фильмов старше {args.year} года: {deleted}")
